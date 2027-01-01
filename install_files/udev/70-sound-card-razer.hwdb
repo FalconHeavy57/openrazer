@@ -1,0 +1,5 @@
+# Razer BlackShark V2 Pro 2.4 (USB 1532:0555)
+# Without the form factor, UPower classifies the battery as UP_DEVICE_KIND_OTHER_AUDIO,
+# which Solid/KDE does not expose as a battery.
+usb:v1532p0555*
+ SOUND_FORM_FACTOR=headset
