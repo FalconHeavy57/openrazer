@@ -627,6 +627,33 @@ static ssize_t razer_attr_read_charge_status(struct device *dev, struct device_a
 }
 
 /*
+ * Refresh callback for the power_supply battery exposed to UPower. Runs on a
+ * delayed work so power_supply reads never block on the headset; the query path
+ * is already quiet on timeouts (headset asleep / dongle parked) and serialised
+ * by req_lock against the sysfs attribute readers and the daemon.
+ */
+static void blackshark_power_supply_refresh(struct razer_power_supply *rps)
+{
+    struct razer_blackshark_device *device = rps->drv_data;
+    u8 capacity = 0;
+    u8 state = 0;
+
+    if (blackshark_query(device, BS_CMD_BATTERY, &capacity) ||
+        blackshark_query(device, BS_CMD_CHARGING, &state)) {
+        razer_power_supply_query_failed(rps);
+        return;
+    }
+
+    if (capacity > 100)
+        capacity = 100;
+
+    razer_power_supply_set(rps, capacity,
+                           state ? POWER_SUPPLY_STATUS_CHARGING
+                                 : POWER_SUPPLY_STATUS_DISCHARGING,
+                           true);
+}
+
+/*
  * equalizer: 10 signed bytes, one gain (dB) per band (31Hz..16kHz). Writing
  * stores a custom curve: the driver switches to the custom preset first and
  * only sends the bands once the device confirms it is active, so they can
@@ -1056,6 +1083,24 @@ static int razer_blackshark_probe(struct hid_device *hdev, const struct hid_devi
      */
     schedule_delayed_work(&dev->ids_work, 0);
 
+    /*
+     * Expose the battery to UPower so the desktop's native battery tray (KDE
+     * "Battery and Brightness", GNOME "Power") lists the headset. Failure is
+     * not fatal: the sysfs charge_level/charge_status and the daemon still
+     * work without it.
+     */
+    if (dev->usb_interface_protocol == USB_INTERFACE_PROTOCOL_NONE &&
+        dev->usb_pid == USB_DEVICE_ID_RAZER_BLACKSHARK_V2_PRO_2_4) {
+        retval = razer_power_supply_register(&dev->power_supply, &hdev->dev,
+                                             dev,
+                                             "Razer BlackShark V2 Pro 2.4",
+                                             blackshark_power_supply_refresh,
+                                             30000,
+                                             RAZER_POWER_SUPPLY_ABSENT_AFTER);
+        if (retval)
+            hid_warn(hdev, "failed to register power_supply: %d\n", retval);
+    }
+
     usb_disable_autosuspend(interface_to_usbdev(intf));
 
     return 0;
@@ -1079,6 +1124,9 @@ static void razer_blackshark_disconnect(struct hid_device *hdev)
      * so it must be finished before the device is stopped or freed below.
      */
     cancel_delayed_work_sync(&dev->ids_work);
+
+    /* The refresh worker does HID I/O, so stop it before the hw is closed. */
+    razer_power_supply_unregister(&dev->power_supply);
 
     if (dev->usb_interface_protocol == USB_INTERFACE_PROTOCOL_NONE) {
         device_remove_file(&hdev->dev, &dev_attr_version);

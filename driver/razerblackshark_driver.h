@@ -10,6 +10,8 @@
 #include <linux/completion.h>
 #include <linux/workqueue.h>
 
+#include "razercommon.h"
+
 #define USB_DEVICE_ID_RAZER_BLACKSHARK_V2_PRO_2_4 0x0555
 
 /*
@@ -312,6 +314,10 @@ struct razer_blackshark_device {
     u8 expected_cmd;              /* cmd id raw_event should match */
     u8 resp_buf[BS_RESP_BUF_LEN]; /* reply payload */
     u8 resp_len;                  /* payload length the device reported */
+
+    /* Battery exposed to UPower / the desktop battery tray via power_supply.
+     * Only registered on battery-capable models. */
+    struct razer_power_supply power_supply;
 
     /* Cached audio config: last written / last read values, used as
      * fallbacks when the headset is unreachable. */
